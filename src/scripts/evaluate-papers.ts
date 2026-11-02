@@ -1,0 +1,222 @@
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { paperKey, parseCSV, stringifyCSV } from '../lib/csv.js';
+import { loadEnv } from '../lib/env.js';
+import { getProvider, listProviders } from '../providers/registry.js';
+import {
+  EVALUATION_FIELDS,
+  type EvaluationRow,
+  type Paper,
+} from '../types/paper.js';
+
+interface CliOptions {
+  provider: string;
+  input: string;
+  output: string;
+  limit: number | null;
+  offset: number;
+  dryRun: boolean;
+  delayMs: number;
+}
+
+function usage(): string {
+  return `Usage: yarn evaluate --provider <${listProviders().join('|')}> [options]
+
+Options:
+  --provider <name>   LLM provider (required)
+  --model <id>        Override model for gemini/cursor (env: GEMINI_MODEL / CURSOR_MODEL)
+  --input <path>      Input CSV (default: data/processed/estudos_mesclados_unificados.csv)
+  --output <path>     Output CSV (default: data/output/evaluations_<provider>.csv)
+  --limit <n>         Max papers to evaluate this run
+  --offset <n>        Skip first N papers from input (default: 0)
+  --delay-ms <n>      Delay between API calls in ms (default: 500)
+  --dry-run           List papers that would be evaluated without calling the API
+  --help              Show this help
+`;
+}
+
+function parseArgs(argv: string[]): CliOptions {
+  const args = [...argv];
+  let provider = '';
+  let model = '';
+  let input = resolve(process.cwd(), 'data/processed/estudos_mesclados_unificados.csv');
+  let output = '';
+  let limit: number | null = null;
+  let offset = 0;
+  let dryRun = false;
+  let delayMs = 500;
+
+  while (args.length > 0) {
+    const flag = args.shift()!;
+    switch (flag) {
+      case '--help':
+      case '-h':
+        console.log(usage());
+        process.exit(0);
+        break;
+      case '--provider':
+        provider = args.shift() ?? '';
+        break;
+      case '--model':
+        model = args.shift() ?? '';
+        break;
+      case '--input':
+        input = resolve(process.cwd(), args.shift() ?? '');
+        break;
+      case '--output':
+        output = resolve(process.cwd(), args.shift() ?? '');
+        break;
+      case '--limit':
+        limit = Number(args.shift());
+        break;
+      case '--offset':
+        offset = Number(args.shift());
+        break;
+      case '--delay-ms':
+        delayMs = Number(args.shift());
+        break;
+      case '--dry-run':
+        dryRun = true;
+        break;
+      default:
+        throw new Error(`Unknown argument: ${flag}\n\n${usage()}`);
+    }
+  }
+
+  if (!provider) {
+    throw new Error(`--provider is required.\n\n${usage()}`);
+  }
+
+  if (Number.isNaN(offset) || offset < 0) {
+    throw new Error('--offset must be a non-negative number');
+  }
+  if (limit !== null && (Number.isNaN(limit) || limit < 0)) {
+    throw new Error('--limit must be a non-negative number');
+  }
+  if (Number.isNaN(delayMs) || delayMs < 0) {
+    throw new Error('--delay-ms must be a non-negative number');
+  }
+
+  if (model) {
+    if (provider === 'gemini') process.env.GEMINI_MODEL = model;
+    if (provider === 'cursor') process.env.CURSOR_MODEL = model;
+  }
+
+  if (!output) {
+    output = resolve(process.cwd(), `data/output/evaluations_${provider}.csv`);
+  }
+
+  return { provider, input, output, limit, offset, dryRun, delayMs };
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolveSleep) => setTimeout(resolveSleep, ms));
+}
+
+function loadExistingKeys(outputPath: string): Set<string> {
+  if (!existsSync(outputPath)) return new Set();
+  const rows = parseCSV(readFileSync(outputPath, 'utf8'));
+  const keys = new Set<string>();
+  for (const row of rows) {
+    keys.add(paperKey({ doi: row.doi, title: row.title }));
+  }
+  return keys;
+}
+
+function loadExistingRows(outputPath: string): EvaluationRow[] {
+  if (!existsSync(outputPath)) return [];
+  return parseCSV(readFileSync(outputPath, 'utf8')) as unknown as EvaluationRow[];
+}
+
+function toPaper(row: Record<string, string>): Paper {
+  return {
+    title: row.title ?? '',
+    authors: row.authors ?? '',
+    year: row.year ?? '',
+    source_title: row.source_title ?? '',
+    abstract: row.abstract ?? '',
+    doi: row.doi ?? '',
+    keywords: row.keywords ?? '',
+    database: row.database ?? '',
+  };
+}
+
+async function main(): Promise<void> {
+  loadEnv();
+  const options = parseArgs(process.argv.slice(2));
+
+  if (!existsSync(options.input)) {
+    throw new Error(`Input CSV not found: ${options.input}`);
+  }
+
+  const provider = getProvider(options.provider);
+  const allPapers = parseCSV(readFileSync(options.input, 'utf8')).map(toPaper);
+  const sliced = allPapers.slice(options.offset);
+  const limited =
+    options.limit === null ? sliced : sliced.slice(0, options.limit);
+
+  const doneKeys = loadExistingKeys(options.output);
+  const pending = limited.filter(
+    (paper) => !doneKeys.has(paperKey({ doi: paper.doi, title: paper.title })),
+  );
+
+  console.log(`Provider: ${provider.name} (${provider.model})`);
+  console.log(`Input: ${options.input} (${allPapers.length} papers)`);
+  console.log(`Offset/limit window: ${limited.length} papers`);
+  console.log(`Already evaluated (resume): ${limited.length - pending.length}`);
+  console.log(`Pending this run: ${pending.length}`);
+  console.log(`Output: ${options.output}`);
+
+  if (options.dryRun) {
+    for (const [i, paper] of pending.entries()) {
+      console.log(`[dry-run ${i + 1}/${pending.length}] ${paper.year} — ${paper.title}`);
+    }
+    return;
+  }
+
+  if (pending.length === 0) {
+    console.log('Nothing to evaluate.');
+    return;
+  }
+
+  mkdirSync(dirname(options.output), { recursive: true });
+  const results = loadExistingRows(options.output);
+
+  for (let i = 0; i < pending.length; i++) {
+    const paper = pending[i];
+    console.log(`[${i + 1}/${pending.length}] Evaluating: ${paper.title.slice(0, 80)}...`);
+
+    const result = await provider.evaluate({
+      title: paper.title,
+      abstract: paper.abstract,
+    });
+
+    const row: EvaluationRow = {
+      doi: paper.doi,
+      title: paper.title,
+      year: paper.year,
+      decision: result.decision,
+      reasoning: result.reasoning,
+      confidence: result.confidence,
+      provider: result.provider,
+      model: result.model,
+      evaluated_at: result.evaluated_at,
+    };
+
+    results.push(row);
+    writeFileSync(options.output, stringifyCSV(results, EVALUATION_FIELDS), 'utf8');
+
+    console.log(`  -> ${result.decision} (${result.confidence})`);
+
+    if (i < pending.length - 1 && options.delayMs > 0) {
+      await sleep(options.delayMs);
+    }
+  }
+
+  console.log(`Done. Wrote ${results.length} rows to ${options.output}`);
+}
+
+main().catch((error) => {
+  console.error(error instanceof Error ? error.message : error);
+  process.exit(1);
+});

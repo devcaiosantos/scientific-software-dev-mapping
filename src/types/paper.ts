@@ -1,0 +1,57 @@
+export interface Paper {
+  title: string;
+  authors: string;
+  year: string;
+  source_title: string;
+  abstract: string;
+  doi: string;
+  keywords: string;
+  database: string;
+}
+
+export type ScreeningDecision = 'INCLUDE' | 'EXCLUDE' | 'UNCERTAIN';
+export type ScreeningConfidence = 'HIGH' | 'MEDIUM' | 'LOW';
+
+export interface ScreeningResult {
+  decision: ScreeningDecision;
+  reasoning: string;
+  confidence: ScreeningConfidence;
+  provider: string;
+  model: string;
+  evaluated_at: string;
+}
+
+export interface EvaluationRow {
+  doi: string;
+  title: string;
+  year: string;
+  decision: ScreeningDecision;
+  reasoning: string;
+  confidence: ScreeningConfidence;
+  provider: string;
+  model: string;
+  evaluated_at: string;
+}
+
+export const PAPER_FIELDS: (keyof Paper)[] = [
+  'title',
+  'authors',
+  'year',
+  'source_title',
+  'abstract',
+  'doi',
+  'keywords',
+  'database',
+];
+
+export const EVALUATION_FIELDS: (keyof EvaluationRow)[] = [
+  'doi',
+  'title',
+  'year',
+  'decision',
+  'reasoning',
+  'confidence',
+  'provider',
+  'model',
+  'evaluated_at',
+];
