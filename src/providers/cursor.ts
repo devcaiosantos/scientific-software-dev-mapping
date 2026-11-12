@@ -1,43 +1,17 @@
 import { Agent, CursorAgentError } from '@cursor/sdk';
 import { requireEnv } from '../lib/env.js';
+import {
+  extractJsonObject,
+  formatScreeningUserMessage,
+  parseConfidence,
+  parseDecision,
+  type ScreeningPaperInput,
+} from '../lib/screening.js';
 import { SCREENING_SYSTEM_PROMPT } from '../prompts/screening.js';
-import type {
-  Paper,
-  ScreeningConfidence,
-  ScreeningDecision,
-  ScreeningResult,
-} from '../types/paper.js';
+import type { ScreeningResult } from '../types/paper.js';
 import type { ScreeningProvider } from './types.js';
 
 const DEFAULT_MODEL = 'grok-4.7';
-
-function parseDecision(raw: unknown): ScreeningDecision {
-  if (raw === 'INCLUDE' || raw === 'EXCLUDE' || raw === 'UNCERTAIN') return raw;
-  return 'UNCERTAIN';
-}
-
-function parseConfidence(raw: unknown): ScreeningConfidence {
-  if (raw === 'HIGH' || raw === 'MEDIUM' || raw === 'LOW') return raw;
-  return 'LOW';
-}
-
-function extractJsonObject(text: string): Record<string, unknown> {
-  const trimmed = text.trim();
-  try {
-    return JSON.parse(trimmed) as Record<string, unknown>;
-  } catch {
-    const fenced = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i);
-    if (fenced?.[1]) {
-      return JSON.parse(fenced[1].trim()) as Record<string, unknown>;
-    }
-    const start = trimmed.indexOf('{');
-    const end = trimmed.lastIndexOf('}');
-    if (start >= 0 && end > start) {
-      return JSON.parse(trimmed.slice(start, end + 1)) as Record<string, unknown>;
-    }
-    throw new Error('Could not parse JSON from Cursor agent response');
-  }
-}
 
 export function createCursorProvider(): ScreeningProvider {
   const modelName = process.env.CURSOR_MODEL?.trim() || DEFAULT_MODEL;
@@ -46,13 +20,12 @@ export function createCursorProvider(): ScreeningProvider {
     name: 'cursor',
     model: modelName,
 
-    async evaluate(paper: Pick<Paper, 'title' | 'abstract'>): Promise<ScreeningResult> {
+    async evaluate(paper: ScreeningPaperInput): Promise<ScreeningResult> {
       const apiKey = requireEnv('CURSOR_API_KEY');
       const evaluated_at = new Date().toISOString();
       const prompt = `${SCREENING_SYSTEM_PROMPT}
 
-Title: ${paper.title}
-Abstract: ${paper.abstract}
+${formatScreeningUserMessage(paper)}
 
 Important:
 - Do not use tools, edit files, or run commands.
@@ -98,7 +71,7 @@ Important:
         return {
           decision: 'UNCERTAIN',
           reasoning: `Erro na chamada do Cursor SDK: ${message}`,
-          confidence: 'LOW',
+          confidence: 0,
           provider: 'cursor',
           model: modelName,
           evaluated_at,

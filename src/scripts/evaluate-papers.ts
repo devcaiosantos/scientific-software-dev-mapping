@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { paperKey, parseCSV, stringifyCSV } from '../lib/csv.js';
 import { loadEnv } from '../lib/env.js';
+import { sanitizeModelForFilename } from '../lib/screening.js';
 import { getProvider, listProviders } from '../providers/registry.js';
 import {
   EVALUATION_FIELDS,
@@ -24,9 +25,9 @@ function usage(): string {
 
 Options:
   --provider <name>   LLM provider (required)
-  --model <id>        Override model for gemini/cursor (env: GEMINI_MODEL / CURSOR_MODEL)
+  --model <id>        Override model (env: GEMINI_MODEL / CURSOR_MODEL / OLLAMA_MODEL)
   --input <path>      Input CSV (default: data/processed/estudos_mesclados_unificados.csv)
-  --output <path>     Output CSV (default: data/output/evaluations_<provider>.csv)
+  --output <path>     Output CSV (default: evaluations_<provider>.csv; ollama includes model)
   --limit <n>         Max papers to evaluate this run
   --offset <n>        Skip first N papers from input (default: 0)
   --delay-ms <n>      Delay between API calls in ms (default: 500)
@@ -100,10 +101,20 @@ function parseArgs(argv: string[]): CliOptions {
   if (model) {
     if (provider === 'gemini') process.env.GEMINI_MODEL = model;
     if (provider === 'cursor') process.env.CURSOR_MODEL = model;
+    if (provider === 'ollama') process.env.OLLAMA_MODEL = model;
   }
 
   if (!output) {
-    output = resolve(process.cwd(), `data/output/evaluations_${provider}.csv`);
+    if (provider === 'ollama') {
+      const ollamaModel =
+        process.env.OLLAMA_MODEL?.trim() || 'qwen3.6:35b';
+      output = resolve(
+        process.cwd(),
+        `data/output/evaluations_ollama_${sanitizeModelForFilename(ollamaModel)}.csv`,
+      );
+    } else {
+      output = resolve(process.cwd(), `data/output/evaluations_${provider}.csv`);
+    }
   }
 
   return { provider, input, output, limit, offset, dryRun, delayMs };
@@ -189,6 +200,7 @@ async function main(): Promise<void> {
     const result = await provider.evaluate({
       title: paper.title,
       abstract: paper.abstract,
+      keywords: paper.keywords,
     });
 
     const row: EvaluationRow = {

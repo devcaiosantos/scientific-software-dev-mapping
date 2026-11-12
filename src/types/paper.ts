@@ -10,7 +10,8 @@ export interface Paper {
 }
 
 export type ScreeningDecision = 'INCLUDE' | 'EXCLUDE' | 'UNCERTAIN';
-export type ScreeningConfidence = 'HIGH' | 'MEDIUM' | 'LOW';
+/** Integer score from 0 (absolute uncertainty) to 100 (absolute certainty). */
+export type ScreeningConfidence = number;
 
 export interface ScreeningResult {
   decision: ScreeningDecision;

@@ -1,11 +1,12 @@
 import { requireEnv } from '../lib/env.js';
+import {
+  formatScreeningUserMessage,
+  parseConfidence,
+  parseDecision,
+  type ScreeningPaperInput,
+} from '../lib/screening.js';
 import { SCREENING_SYSTEM_PROMPT } from '../prompts/screening.js';
-import type {
-  Paper,
-  ScreeningConfidence,
-  ScreeningDecision,
-  ScreeningResult,
-} from '../types/paper.js';
+import type { ScreeningResult } from '../types/paper.js';
 import type { ScreeningProvider } from './types.js';
 
 const DEFAULT_MODEL = 'gemini-3.5-flash';
@@ -19,16 +20,6 @@ interface GeminiResponse {
   error?: { message?: string };
 }
 
-function parseDecision(raw: unknown): ScreeningDecision {
-  if (raw === 'INCLUDE' || raw === 'EXCLUDE' || raw === 'UNCERTAIN') return raw;
-  return 'UNCERTAIN';
-}
-
-function parseConfidence(raw: unknown): ScreeningConfidence {
-  if (raw === 'HIGH' || raw === 'MEDIUM' || raw === 'LOW') return raw;
-  return 'LOW';
-}
-
 export function createGeminiProvider(): ScreeningProvider {
   const apiKey = requireEnv('GEMINI_API_KEY');
   const modelName = process.env.GEMINI_MODEL?.trim() || DEFAULT_MODEL;
@@ -38,14 +29,14 @@ export function createGeminiProvider(): ScreeningProvider {
     name: 'gemini',
     model: modelName,
 
-    async evaluate(paper: Pick<Paper, 'title' | 'abstract'>): Promise<ScreeningResult> {
+    async evaluate(paper: ScreeningPaperInput): Promise<ScreeningResult> {
       const evaluated_at = new Date().toISOString();
       const payload = {
         contents: [
           {
             parts: [
               {
-                text: `Title: ${paper.title}\nAbstract: ${paper.abstract}`,
+                text: formatScreeningUserMessage(paper),
               },
             ],
           },
@@ -93,7 +84,7 @@ export function createGeminiProvider(): ScreeningProvider {
         return {
           decision: 'UNCERTAIN',
           reasoning: `Erro na chamada da API: ${message}`,
-          confidence: 'LOW',
+          confidence: 0,
           provider: 'gemini',
           model: modelName,
           evaluated_at,

@@ -7,7 +7,7 @@ Pipeline de suporte ao mapeamento sistemático dos processos e metodologias de d
 ```bash
 yarn install
 cp .env.example .env
-# Preencha GEMINI_API_KEY (e outras keys quando for usar os respectivos provedores)
+# Preencha as keys/URLs dos provedores que for usar
 ```
 
 ## Scripts
@@ -29,22 +29,39 @@ Avalia título/abstract com um provedor por execução:
 ```bash
 yarn evaluate --provider gemini --limit 5
 yarn evaluate --provider cursor --limit 5
+yarn evaluate --provider ollama --model qwen3.6:35b --limit 5
 ```
 
 Flags úteis:
 
 | Flag | Descrição |
 |------|-----------|
-| `--provider` | `gemini`, `cursor` (implementados); `openai` / `grok` (stubs xAI/OpenAI) |
-| `--model` | Override do modelo (`GEMINI_MODEL` / `CURSOR_MODEL`); default Cursor: `grok-4.7` |
+| `--provider` | `gemini`, `cursor`, `ollama` (implementados); `openai` / `grok` (stubs) |
+| `--model` | Override do modelo (`GEMINI_MODEL` / `CURSOR_MODEL` / `OLLAMA_MODEL`) |
 | `--input` | CSV de entrada (default: `data/processed/estudos_mesclados_unificados.csv`) |
-| `--output` | CSV de saída (default: `data/output/evaluations_<provider>.csv`) |
+| `--output` | CSV de saída (default: `evaluations_<provider>.csv`; Ollama inclui o modelo no nome) |
 | `--limit N` | Avaliar no máximo N papers |
 | `--offset N` | Pular os primeiros N papers do input |
 | `--dry-run` | Só lista o que seria avaliado, sem chamar a API |
 | `--delay-ms` | Delay entre requests (default: 500) |
 
-Para o provider `cursor`, defina `CURSOR_API_KEY` (Dashboard → Integrations). O modelo padrão é Grok 4.7 via Cursor SDK.
+#### Ollama (remoto via SSH tunnel)
+
+No servidor o Ollama deve escutar em `localhost:11434`. Na máquina local:
+
+```bash
+ssh -N -L 11434:localhost:11434 usuario@servidor
+```
+
+No `.env`:
+
+```bash
+OLLAMA_BASE_URL=http://127.0.0.1:11434
+OLLAMA_MODEL=qwen3.6:35b
+```
+
+Modelos diferentes geram CSVs diferentes automaticamente, por exemplo:
+`data/output/evaluations_ollama_qwen3.6-35b.csv`
 
 A execução faz resume: papers já presentes no CSV de saída (por DOI ou título) são pulados.
 
