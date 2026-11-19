@@ -44,6 +44,7 @@ Flags úteis:
 | `--offset N` | Pular os primeiros N papers do input |
 | `--dry-run` | Só lista o que seria avaliado, sem chamar a API |
 | `--delay-ms` | Delay entre requests (default: 500) |
+| `--retry-zero-confidence` | Reavalia linhas com `confidence=0` (erros de API/parse) |
 
 #### Ollama (remoto via SSH tunnel)
 

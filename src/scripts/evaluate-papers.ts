@@ -18,6 +18,7 @@ interface CliOptions {
   offset: number;
   dryRun: boolean;
   delayMs: number;
+  retryZeroConfidence: boolean;
 }
 
 function usage(): string {
@@ -31,6 +32,7 @@ Options:
   --limit <n>         Max papers to evaluate this run
   --offset <n>        Skip first N papers from input (default: 0)
   --delay-ms <n>      Delay between API calls in ms (default: 500)
+  --retry-zero-confidence  Re-evaluate rows whose confidence is 0 (typically API/parse errors)
   --dry-run           List papers that would be evaluated without calling the API
   --help              Show this help
 `;
@@ -46,6 +48,7 @@ function parseArgs(argv: string[]): CliOptions {
   let offset = 0;
   let dryRun = false;
   let delayMs = 500;
+  let retryZeroConfidence = false;
 
   while (args.length > 0) {
     const flag = args.shift()!;
@@ -78,6 +81,9 @@ function parseArgs(argv: string[]): CliOptions {
         break;
       case '--dry-run':
         dryRun = true;
+        break;
+      case '--retry-zero-confidence':
+        retryZeroConfidence = true;
         break;
       default:
         throw new Error(`Unknown argument: ${flag}\n\n${usage()}`);
@@ -117,26 +123,41 @@ function parseArgs(argv: string[]): CliOptions {
     }
   }
 
-  return { provider, input, output, limit, offset, dryRun, delayMs };
+  return {
+    provider,
+    input,
+    output,
+    limit,
+    offset,
+    dryRun,
+    delayMs,
+    retryZeroConfidence,
+  };
 }
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolveSleep) => setTimeout(resolveSleep, ms));
 }
 
-function loadExistingKeys(outputPath: string): Set<string> {
-  if (!existsSync(outputPath)) return new Set();
-  const rows = parseCSV(readFileSync(outputPath, 'utf8'));
-  const keys = new Set<string>();
-  for (const row of rows) {
-    keys.add(paperKey({ doi: row.doi, title: row.title }));
-  }
-  return keys;
+function isZeroConfidence(value: unknown): boolean {
+  return Number(value) === 0;
 }
 
 function loadExistingRows(outputPath: string): EvaluationRow[] {
   if (!existsSync(outputPath)) return [];
   return parseCSV(readFileSync(outputPath, 'utf8')) as unknown as EvaluationRow[];
+}
+
+function upsertResult(results: EvaluationRow[], row: EvaluationRow): void {
+  const key = paperKey({ doi: row.doi, title: row.title });
+  const idx = results.findIndex(
+    (existing) => paperKey({ doi: existing.doi, title: existing.title }) === key,
+  );
+  if (idx >= 0) {
+    results[idx] = row;
+  } else {
+    results.push(row);
+  }
 }
 
 function toPaper(row: Record<string, string>): Paper {
@@ -166,21 +187,49 @@ async function main(): Promise<void> {
   const limited =
     options.limit === null ? sliced : sliced.slice(0, options.limit);
 
-  const doneKeys = loadExistingKeys(options.output);
-  const pending = limited.filter(
-    (paper) => !doneKeys.has(paperKey({ doi: paper.doi, title: paper.title })),
-  );
+  const existingRows = loadExistingRows(options.output);
+  const doneKeys = new Set<string>();
+  const zeroConfidenceKeys = new Set<string>();
+
+  for (const row of existingRows) {
+    const key = paperKey({ doi: row.doi, title: row.title });
+    doneKeys.add(key);
+    if (isZeroConfidence(row.confidence)) {
+      zeroConfidenceKeys.add(key);
+    }
+  }
+
+  const pending = limited.filter((paper) => {
+    const key = paperKey({ doi: paper.doi, title: paper.title });
+    if (options.retryZeroConfidence && zeroConfidenceKeys.has(key)) {
+      return true;
+    }
+    return !doneKeys.has(key);
+  });
+
+  const retryCount = options.retryZeroConfidence
+    ? pending.filter((paper) =>
+        zeroConfidenceKeys.has(paperKey({ doi: paper.doi, title: paper.title })),
+      ).length
+    : 0;
 
   console.log(`Provider: ${provider.name} (${provider.model})`);
   console.log(`Input: ${options.input} (${allPapers.length} papers)`);
   console.log(`Offset/limit window: ${limited.length} papers`);
   console.log(`Already evaluated (resume): ${limited.length - pending.length}`);
+  if (options.retryZeroConfidence) {
+    console.log(`Retrying confidence=0: ${retryCount}`);
+  }
   console.log(`Pending this run: ${pending.length}`);
   console.log(`Output: ${options.output}`);
 
   if (options.dryRun) {
     for (const [i, paper] of pending.entries()) {
-      console.log(`[dry-run ${i + 1}/${pending.length}] ${paper.year} — ${paper.title}`);
+      const key = paperKey({ doi: paper.doi, title: paper.title });
+      const tag = zeroConfidenceKeys.has(key) ? ' [retry confidence=0]' : '';
+      console.log(
+        `[dry-run ${i + 1}/${pending.length}] ${paper.year} — ${paper.title}${tag}`,
+      );
     }
     return;
   }
@@ -191,7 +240,7 @@ async function main(): Promise<void> {
   }
 
   mkdirSync(dirname(options.output), { recursive: true });
-  const results = loadExistingRows(options.output);
+  const results = [...existingRows];
 
   for (let i = 0; i < pending.length; i++) {
     const paper = pending[i];
@@ -215,7 +264,7 @@ async function main(): Promise<void> {
       evaluated_at: result.evaluated_at,
     };
 
-    results.push(row);
+    upsertResult(results, row);
     writeFileSync(options.output, stringifyCSV(results, EVALUATION_FIELDS), 'utf8');
 
     console.log(`  -> ${result.decision} (${result.confidence})`);

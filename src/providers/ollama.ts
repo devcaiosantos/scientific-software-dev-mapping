@@ -19,7 +19,10 @@ const DEFAULT_NUM_CTX = 8192;
 const DEFAULT_KEEP_ALIVE = '30m';
 
 interface OllamaChatResponse {
-  message?: { content?: string };
+  message?: {
+    content?: string;
+    thinking?: string;
+  };
   error?: string;
 }
 
@@ -39,6 +42,9 @@ export function createOllamaProvider(): ScreeningProvider {
   const timeoutMs = readPositiveInt(process.env.OLLAMA_TIMEOUT_MS, DEFAULT_TIMEOUT_MS);
   const numCtx = readPositiveInt(process.env.OLLAMA_NUM_CTX, DEFAULT_NUM_CTX);
   const keepAlive = process.env.OLLAMA_KEEP_ALIVE?.trim() || DEFAULT_KEEP_ALIVE;
+  // Qwen3/thinking models often leave message.content empty unless think is set.
+  // "low" keeps structured JSON more reliable than false on some Qwen3.5 builds.
+  const think = process.env.OLLAMA_THINK?.trim() || 'low';
   const endpoint = `${baseUrl}/api/chat`;
 
   return {
@@ -47,11 +53,12 @@ export function createOllamaProvider(): ScreeningProvider {
 
     async evaluate(paper: ScreeningPaperInput): Promise<ScreeningResult> {
       const evaluated_at = new Date().toISOString();
-      const payload = {
+      const payload: Record<string, unknown> = {
         model: modelName,
         stream: false,
         format: 'json',
         keep_alive: keepAlive,
+        think: think === 'true' ? true : think === 'false' ? false : think,
         options: {
           temperature: 0,
           num_ctx: numCtx,
@@ -79,9 +86,13 @@ export function createOllamaProvider(): ScreeningProvider {
           throw new Error(data.error ?? `HTTP ${response.status}`);
         }
 
-        const text = data.message?.content?.trim();
+        const content = data.message?.content?.trim() ?? '';
+        const thinking = data.message?.thinking?.trim() ?? '';
+        const text = content || thinking;
         if (!text) {
-          throw new Error('Empty response from Ollama');
+          throw new Error(
+            'Empty response from Ollama (content and thinking were empty)',
+          );
         }
 
         const parsed = extractJsonObject(text);
