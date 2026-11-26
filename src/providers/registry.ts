@@ -1,6 +1,7 @@
 import { createCursorProvider } from './cursor.js';
 import { createGeminiProvider } from './gemini.js';
 import { createGrokProvider } from './grok.js';
+import { createJevProvider } from './jev.js';
 import { createOllamaProvider } from './ollama.js';
 import { createOpenAIProvider } from './openai.js';
 import type { ProviderName, ScreeningProvider } from './types.js';
@@ -11,6 +12,7 @@ const PROVIDERS: Record<ProviderName, () => ScreeningProvider> = {
   grok: createGrokProvider,
   cursor: createCursorProvider,
   ollama: createOllamaProvider,
+  jev: createJevProvider,
 };
 
 export function isProviderName(value: string): value is ProviderName {

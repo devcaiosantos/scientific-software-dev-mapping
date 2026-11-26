@@ -32,6 +32,7 @@ export interface EvaluationRow {
   provider: string;
   model: string;
   evaluated_at: string;
+  prompt_version: string;
 }
 
 export const PAPER_FIELDS: (keyof Paper)[] = [
@@ -55,4 +56,5 @@ export const EVALUATION_FIELDS: (keyof EvaluationRow)[] = [
   'provider',
   'model',
   'evaluated_at',
+  'prompt_version',
 ];

@@ -36,15 +36,18 @@ Flags úteis:
 
 | Flag | Descrição |
 |------|-----------|
-| `--provider` | `gemini`, `cursor`, `ollama` (implementados); `openai` / `grok` (stubs) |
-| `--model` | Override do modelo (`GEMINI_MODEL` / `CURSOR_MODEL` / `OLLAMA_MODEL`) |
+| `--provider` | `gemini`, `cursor`, `ollama`, `jev` (implementados); `openai` / `grok` (stubs) |
+| `--model` | Override do modelo (`GEMINI_MODEL` / `CURSOR_MODEL` / `OLLAMA_MODEL` / `JEV_MODEL`) |
 | `--input` | CSV de entrada (default: `data/processed/estudos_mesclados_unificados.csv`) |
-| `--output` | CSV de saída (default: `evaluations_<provider>.csv`; Ollama inclui o modelo no nome) |
+| `--output` | CSV de saída (default: `evaluations_<provider>_<model>.csv`) |
 | `--limit N` | Avaliar no máximo N papers |
 | `--offset N` | Pular os primeiros N papers do input |
 | `--dry-run` | Só lista o que seria avaliado, sem chamar a API |
 | `--delay-ms` | Delay entre requests (default: 500) |
 | `--retry-zero-confidence` | Reavalia linhas com `confidence=0` (erros de API/parse) |
+| `--prompt` | `screening-v1.1` (default), `screening-v2` (alto recall) ou `screening-v3` (todos os CI e nenhum CE) |
+
+O provider `jev` chama a Decision API (`POST /api/v1/systemone`). Defina `JEV_API_KEY` no `.env`. O modelo padrão é `jev-1.13` (build fixa). A confiança 0–100 vem da confiança calibrada da escolha, e o raciocínio registra as probabilidades de INCLUDE, EXCLUDE e UNCERTAIN.
 
 #### Ollama (remoto via SSH tunnel)
 

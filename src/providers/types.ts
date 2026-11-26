@@ -7,4 +7,4 @@ export interface ScreeningProvider {
   evaluate(paper: ScreeningPaperInput): Promise<ScreeningResult>;
 }
 
-export type ProviderName = 'gemini' | 'openai' | 'grok' | 'cursor' | 'ollama';
+export type ProviderName = 'gemini' | 'openai' | 'grok' | 'cursor' | 'ollama' | 'jev';

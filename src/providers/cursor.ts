@@ -7,7 +7,7 @@ import {
   parseDecision,
   type ScreeningPaperInput,
 } from '../lib/screening.js';
-import { SCREENING_SYSTEM_PROMPT } from '../prompts/screening.js';
+import { getActivePrompt } from '../prompts/registry.js';
 import type { ScreeningResult } from '../types/paper.js';
 import type { ScreeningProvider } from './types.js';
 
@@ -23,7 +23,7 @@ export function createCursorProvider(): ScreeningProvider {
     async evaluate(paper: ScreeningPaperInput): Promise<ScreeningResult> {
       const apiKey = requireEnv('CURSOR_API_KEY');
       const evaluated_at = new Date().toISOString();
-      const prompt = `${SCREENING_SYSTEM_PROMPT}
+      const prompt = `${getActivePrompt().text}
 
 ${formatScreeningUserMessage(paper)}
 

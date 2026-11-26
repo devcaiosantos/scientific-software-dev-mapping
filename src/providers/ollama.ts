@@ -6,7 +6,7 @@ import {
   parseDecision,
   type ScreeningPaperInput,
 } from '../lib/screening.js';
-import { SCREENING_SYSTEM_PROMPT } from '../prompts/screening.js';
+import { getActivePrompt } from '../prompts/registry.js';
 import type { ScreeningResult } from '../types/paper.js';
 import type { ScreeningProvider } from './types.js';
 
@@ -64,7 +64,7 @@ export function createOllamaProvider(): ScreeningProvider {
           num_ctx: numCtx,
         },
         messages: [
-          { role: 'system', content: SCREENING_SYSTEM_PROMPT },
+          { role: 'system', content: getActivePrompt().text },
           {
             role: 'user',
             content: formatScreeningUserMessage(paper),

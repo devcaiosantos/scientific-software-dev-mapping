@@ -1,6 +1,10 @@
 /**
  * Screening prompt aligned with inclusion/exclusion criteria from the research protocol.
+ * Text is screening-v1.1 (keywords + confidence 0-100). Do not rewrite this prompt in place;
+ * add a new file for later versions.
  */
+export const PROMPT_VERSION = 'screening-v1.1';
+
 export const SCREENING_SYSTEM_PROMPT = `
 You are an expert software engineering researcher doing paper screening for a Systematic Mapping Study on processes and methodologies for scientific/research software development.
 

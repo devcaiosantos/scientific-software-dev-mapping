@@ -3,6 +3,12 @@ import { dirname, resolve } from 'node:path';
 import { paperKey, parseCSV, stringifyCSV } from '../lib/csv.js';
 import { loadEnv } from '../lib/env.js';
 import { sanitizeModelForFilename } from '../lib/screening.js';
+import {
+  getActivePrompt,
+  isPromptVersion,
+  listPromptVersions,
+  setActivePrompt,
+} from '../prompts/registry.js';
 import { getProvider, listProviders } from '../providers/registry.js';
 import {
   EVALUATION_FIELDS,
@@ -19,6 +25,7 @@ interface CliOptions {
   dryRun: boolean;
   delayMs: number;
   retryZeroConfidence: boolean;
+  promptVersion: string;
 }
 
 function usage(): string {
@@ -26,13 +33,14 @@ function usage(): string {
 
 Options:
   --provider <name>   LLM provider (required)
-  --model <id>        Override model (env: GEMINI_MODEL / CURSOR_MODEL / OLLAMA_MODEL)
+  --model <id>        Override model (env: GEMINI_MODEL / CURSOR_MODEL / OLLAMA_MODEL / JEV_MODEL)
   --input <path>      Input CSV (default: data/processed/estudos_mesclados_unificados.csv)
-  --output <path>     Output CSV (default: evaluations_<provider>.csv; ollama includes model)
+  --output <path>     Output CSV (default: evaluations_<provider>_<model>.csv)
   --limit <n>         Max papers to evaluate this run
   --offset <n>        Skip first N papers from input (default: 0)
   --delay-ms <n>      Delay between API calls in ms (default: 500)
   --retry-zero-confidence  Re-evaluate rows whose confidence is 0 (typically API/parse errors)
+  --prompt <version>  Screening prompt (${listPromptVersions().join(' | ')}). Default: screening-v1.1
   --dry-run           List papers that would be evaluated without calling the API
   --help              Show this help
 `;
@@ -49,6 +57,7 @@ function parseArgs(argv: string[]): CliOptions {
   let dryRun = false;
   let delayMs = 500;
   let retryZeroConfidence = false;
+  let promptVersion = 'screening-v1.1';
 
   while (args.length > 0) {
     const flag = args.shift()!;
@@ -85,6 +94,9 @@ function parseArgs(argv: string[]): CliOptions {
       case '--retry-zero-confidence':
         retryZeroConfidence = true;
         break;
+      case '--prompt':
+        promptVersion = args.shift() ?? '';
+        break;
       default:
         throw new Error(`Unknown argument: ${flag}\n\n${usage()}`);
     }
@@ -103,24 +115,17 @@ function parseArgs(argv: string[]): CliOptions {
   if (Number.isNaN(delayMs) || delayMs < 0) {
     throw new Error('--delay-ms must be a non-negative number');
   }
+  if (!isPromptVersion(promptVersion)) {
+    throw new Error(
+      `Unknown prompt "${promptVersion}". Available: ${listPromptVersions().join(', ')}`,
+    );
+  }
 
   if (model) {
     if (provider === 'gemini') process.env.GEMINI_MODEL = model;
     if (provider === 'cursor') process.env.CURSOR_MODEL = model;
     if (provider === 'ollama') process.env.OLLAMA_MODEL = model;
-  }
-
-  if (!output) {
-    if (provider === 'ollama') {
-      const ollamaModel =
-        process.env.OLLAMA_MODEL?.trim() || 'qwen3.6:35b';
-      output = resolve(
-        process.cwd(),
-        `data/output/evaluations_ollama_${sanitizeModelForFilename(ollamaModel)}.csv`,
-      );
-    } else {
-      output = resolve(process.cwd(), `data/output/evaluations_${provider}.csv`);
-    }
+    if (provider === 'jev') process.env.JEV_MODEL = model;
   }
 
   return {
@@ -132,7 +137,21 @@ function parseArgs(argv: string[]): CliOptions {
     dryRun,
     delayMs,
     retryZeroConfidence,
+    promptVersion,
   };
+}
+
+function defaultOutputPath(
+  providerName: string,
+  modelName: string,
+  promptVersion: string,
+): string {
+  const promptSuffix =
+    promptVersion === 'screening-v1.1' ? '' : `_${promptVersion}`;
+  return resolve(
+    process.cwd(),
+    `data/output/evaluations_${providerName}_${sanitizeModelForFilename(modelName)}${promptSuffix}.csv`,
+  );
 }
 
 function sleep(ms: number): Promise<void> {
@@ -151,7 +170,9 @@ function loadExistingRows(outputPath: string): EvaluationRow[] {
 function upsertResult(results: EvaluationRow[], row: EvaluationRow): void {
   const key = paperKey({ doi: row.doi, title: row.title });
   const idx = results.findIndex(
-    (existing) => paperKey({ doi: existing.doi, title: existing.title }) === key,
+    (existing) =>
+      existing.prompt_version === row.prompt_version &&
+      paperKey({ doi: existing.doi, title: existing.title }) === key,
   );
   if (idx >= 0) {
     results[idx] = row;
@@ -176,12 +197,21 @@ function toPaper(row: Record<string, string>): Paper {
 async function main(): Promise<void> {
   loadEnv();
   const options = parseArgs(process.argv.slice(2));
+  setActivePrompt(options.promptVersion);
+  const prompt = getActivePrompt();
 
   if (!existsSync(options.input)) {
     throw new Error(`Input CSV not found: ${options.input}`);
   }
 
   const provider = getProvider(options.provider);
+  if (!options.output) {
+    options.output = defaultOutputPath(
+      provider.name,
+      provider.model,
+      options.promptVersion,
+    );
+  }
   const allPapers = parseCSV(readFileSync(options.input, 'utf8')).map(toPaper);
   const sliced = allPapers.slice(options.offset);
   const limited =
@@ -192,6 +222,7 @@ async function main(): Promise<void> {
   const zeroConfidenceKeys = new Set<string>();
 
   for (const row of existingRows) {
+    if (row.prompt_version !== prompt.version) continue;
     const key = paperKey({ doi: row.doi, title: row.title });
     doneKeys.add(key);
     if (isZeroConfidence(row.confidence)) {
@@ -213,6 +244,7 @@ async function main(): Promise<void> {
       ).length
     : 0;
 
+  console.log(`Prompt: ${prompt.version}`);
   console.log(`Provider: ${provider.name} (${provider.model})`);
   console.log(`Input: ${options.input} (${allPapers.length} papers)`);
   console.log(`Offset/limit window: ${limited.length} papers`);
@@ -262,6 +294,7 @@ async function main(): Promise<void> {
       provider: result.provider,
       model: result.model,
       evaluated_at: result.evaluated_at,
+      prompt_version: prompt.version,
     };
 
     upsertResult(results, row);
